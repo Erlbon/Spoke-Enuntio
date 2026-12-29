@@ -1,0 +1,11 @@
+<Solution>
+  <Configurations>
+    <Platform Name="x64" />
+  </Configurations>
+  <Folder Name="/src/">
+    <Project Path="src/Enuntio/Enuntio.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Enuntio.Tests/Enuntio.Tests.csproj" />
+  </Folder>
+</Solution>

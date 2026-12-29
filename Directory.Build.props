@@ -1,0 +1,14 @@
+<Project>
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Platforms>x64</Platforms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <Version>0.1.0.1</Version>
+    <Company>Spoke-Enuntio</Company>
+    <Product>Spoke-Enuntio</Product>
+    <Copyright>Copyright 2026 the Spoke-Enuntio contributors</Copyright>
+  </PropertyGroup>
+</Project>
