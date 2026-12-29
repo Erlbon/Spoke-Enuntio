@@ -14,6 +14,7 @@ internal enum Key { SpeakDown, SpeakUp, Read }
 internal sealed class Keys : IDisposable
 {
     private const int KeyboardHook = 13, H = 0x48;
+    private const int LongestRepeat = 2500;   // milliseconds; Windows' slowest first repeat comes after one second, Filter Keys' after two
     private const int WM_KEYDOWN = 0x0100, WM_KEYUP = 0x0101, WM_SYSKEYDOWN = 0x0104, WM_SYSKEYUP = 0x0105, WM_QUIT = 0x0012;
 
     [StructLayout(LayoutKind.Sequential)] private struct KeyInfo { public int Vk, Scan, Flags, Time; public IntPtr Extra; }
@@ -35,6 +36,7 @@ internal sealed class Keys : IDisposable
     private IntPtr _hook;
     private uint _threadId;
     private Key? _down;
+    private int _downAt;
 
     private Keys(Action<Key> pressed, Dispatcher ui, ManualResetEventSlim ready, Action<int> failed)
     {
@@ -81,7 +83,15 @@ internal sealed class Keys : IDisposable
             }
             else if (w is WM_KEYDOWN or WM_SYSKEYDOWN)
             {
-                if (_down != null) return 1;   // held: Windows repeats it
+                bool repeat = k.Time - _downAt < LongestRepeat;
+                _downAt = k.Time;
+                if (_down is { } held)
+                {
+                    if (repeat) return 1;
+                    // it was let go where no hook hears it: the lock screen, or a question from Windows
+                    _down = null;
+                    if (held == Key.SpeakDown) Tell(Key.SpeakUp);
+                }
                 if ((Input.IsDown(Input.LeftWin) || Input.IsDown(Input.RightWin)) && !Input.IsDown(Input.Ctrl) && !Input.IsDown(Input.Alt))
                 {
                     _down = Input.IsDown(Input.Shift) ? Key.Read : Key.SpeakDown;

@@ -6,6 +6,7 @@ using System.Text;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Threading;
+using Microsoft.Win32;
 
 namespace Enuntio;
 
@@ -44,6 +45,8 @@ internal sealed class Server
     {
         _tooLong.Tick += (_, _) => StopSpeaking();
         _letGo.Tick += (_, _) => LetGo();
+        // the key is let go on the lock screen, which tells nobody
+        SystemEvents.SessionSwitch += (_, e) => { if (e.Reason is SessionSwitchReason.SessionLock or SessionSwitchReason.ConsoleDisconnect) _ui.BeginInvoke(StopSpeaking); };
     }
 
     public void Start(bool keys)
@@ -56,15 +59,18 @@ internal sealed class Server
     private async Task Listen()
     {
         using var input = new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(false));
-        while (await input.ReadLineAsync() is { } line)
+        try
         {
-            try
+            while (await input.ReadLineAsync() is { } line)
             {
-                Request r = JsonSerializer.Deserialize<Request>(line, JsonSerializerOptions.Web)!;
-                _ = _ui.BeginInvoke(() => Do(r));
+                try
+                {
+                    if (JsonSerializer.Deserialize<Request>(line, JsonSerializerOptions.Web) is { } r) _ = _ui.BeginInvoke(() => Do(r));
+                }
+                catch (JsonException e) { Log($"a request was not understood: {e.Message}"); }
             }
-            catch (JsonException e) { Log($"a request was not understood: {e.Message}"); }
         }
+        catch (IOException e) { Log($"the input broke: {e.Message}"); }
         _keys?.Dispose();
         Environment.Exit(0);   // at once: Roda may be waiting to replace this file
     }
@@ -143,10 +149,10 @@ internal sealed class Server
     private async Task WriteAfter(Task before, Dictation dictation, float[] sound, string language, IntPtr to)
     {
         await before;
-        string? note = null;
+        string? note = null, words = null;
         try
         {
-            string words = await Task.Run(() => dictation.Write(sound, language));
+            words = await Task.Run(() => dictation.Write(sound, language));
             if (words.Length > 0) note = await Hand(words, to);
             else note = Texts.NothingHeard;
         }
@@ -156,7 +162,7 @@ internal sealed class Server
             note = Texts.CouldNotWrite;
         }
         _writing--;
-        if (note == Texts.CouldNotWrite && _writing == 0 && _microphone == null) DropDictation();   // the next try loads it anew
+        if (words == null && _writing == 0 && _microphone == null) DropDictation();   // the next try loads it anew
         if (note != null && _microphone == null) _box.Note(Texts.Of(note), to);
         Settle(keepBox: note != null);
     }
@@ -182,7 +188,8 @@ internal sealed class Server
         string? note = null;
         try
         {
-            string text = await MarkedText.Get();
+            string text = await MarkedText.Get(stop.Token);
+            stop.Token.ThrowIfCancellationRequested();
             if (text.Trim().Length == 0) note = Texts.NothingMarked;
             else
             {
@@ -214,6 +221,7 @@ internal sealed class Server
     private void ReadAloud(Reading voice, string text, CancellationToken stop)
     {
         using var loudspeaker = new Loudspeaker(voice.Rate);
+        using var silence = stop.Register(loudspeaker.Silence);   // before the microphone opens, or it would hear the end
         bool first = true;
         foreach (string sentence in Reading.Sentences(text))
         {

@@ -22,12 +22,16 @@ clipboard. That happens when another window came in front meanwhile, or when the
 
 Mark a text and press **Win+Shift+H**. Press it again to stop.
 
+Most programs tell Enuntio which text is marked. In the others, Enuntio copies the text and then puts back what was on your
+clipboard. If Windows' clipboard history is on, the text stays there, and Windows sends it to your other devices if you have
+turned that on.
+
 Enuntio sees for itself whether the text is Norwegian or English. For English you can choose between three voices.
 
 ## What it needs
 
 - 64-bit Windows 10 or 11, and a microphone.
-- The speech model, which Roda fetches after asking you: about 560 MB to download, and 1 GB on the disk. While you use it, it
+- The speech model, which Roda fetches after asking you: about 570 MB to download, and 1 GB on the disk. While you use it, it
   takes up to 2 GB of memory. Five minutes after the last use, the memory is free again.
 - A voice for each language you want read aloud: 58 to 71 MB each. Roda asks first here too.
 

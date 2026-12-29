@@ -11,6 +11,9 @@ foreach ($file in 'onnxruntime.dll', 'sherpa-onnx-c-api.dll', 'espeak-ng\COPYING
     if (-not (Test-Path (Join-Path $dir $file))) { throw "$file is not in the zip" }
 }
 
+# the speech engine is loaded first when somebody speaks, so a file it lacks would not be seen below
+foreach ($file in 'onnxruntime.dll', 'sherpa-onnx-c-api.dll') { [void][Runtime.InteropServices.NativeLibrary]::Load((Join-Path $dir $file)) }
+
 $env:ESPEAK_DATA_PATH = Join-Path $dir 'espeak-ng'
 foreach ($voice in 'nb', 'en-gb-x-rp') {
     $sounds = 'hus' | & (Join-Path $dir 'espeak-ng\espeak-ng.exe') -q --ipa -v $voice --stdin

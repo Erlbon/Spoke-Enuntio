@@ -100,6 +100,7 @@ internal sealed class Microphone
         while (buffers.Count > 0)
         {
             _filled.WaitOne(500);
+            if (_stopping) Wave.waveInReset(_in);   // again, for a buffer that was added just after Stop's own reset
             while (buffers.Count > 0 && Wave.Read(buffers.Peek()) is var h && (h.Flags & Wave.Done) != 0)
             {
                 IntPtr b = buffers.Dequeue();
@@ -156,6 +157,9 @@ internal sealed class Loudspeaker : IDisposable
 
     public void PlayOut(CancellationToken stop) => WaitUntilLeft(0, stop);
 
+    /// <summary>Silent at once.</summary>
+    public void Silence() => Wave.waveOutReset(_out);
+
     private void WaitUntilLeft(int count, CancellationToken stop)
     {
         while (true)
@@ -175,7 +179,7 @@ internal sealed class Loudspeaker : IDisposable
 
     public void Dispose()
     {
-        Wave.waveOutReset(_out);   // silent at once
+        Silence();
         while (_waiting.Count > 0) Free(_waiting.Dequeue());
         Wave.waveOutClose(_out);
         _played.Dispose();
