@@ -1,0 +1,84 @@
+// Speech to words, with OpenAI's Whisper "turbo" model. The model takes 1.5 to 2 GB of memory while it is loaded, so it is
+// loaded when it is needed and let go when it has not been used for a while.
+
+using SherpaOnnx;
+
+namespace Enuntio;
+
+/// <summary>Loads from the moment it is made, so that happens while the person speaks.</summary>
+internal sealed class Dictation(string folder) : IDisposable
+{
+    /// <summary>The model hears 30 seconds at a time; a little less leaves room for the silence it adds itself.</summary>
+    internal const int LongestPiece = 28 * Microphone.Rate;
+
+    private readonly Task<OfflineRecognizer> _model = Task.Run(() => Load(folder));
+
+    public static bool IsIn(string? folder) => folder != null && File.Exists(Path.Combine(folder, "turbo-encoder.int8.onnx"));
+
+    private static OfflineRecognizer Load(string folder)
+    {
+        var c = new OfflineRecognizerConfig();
+        c.FeatConfig.SampleRate = Microphone.Rate;
+        c.FeatConfig.FeatureDim = 80;
+        c.ModelConfig.Whisper.Encoder = Path.Combine(folder, "turbo-encoder.int8.onnx");
+        c.ModelConfig.Whisper.Decoder = Path.Combine(folder, "turbo-decoder.int8.onnx");
+        c.ModelConfig.Whisper.Task = "transcribe";
+        c.ModelConfig.Tokens = Path.Combine(folder, "turbo-tokens.txt");
+        c.ModelConfig.NumThreads = Math.Clamp(Environment.ProcessorCount / 2, 1, 8);
+        c.ModelConfig.Provider = "cpu";
+        c.DecodingMethod = "greedy_search";
+        return new OfflineRecognizer(c);
+    }
+
+    /// <param name="language">"no" or "en". The model is always told: left to itself it takes short Norwegian for Swedish.</param>
+    public async Task<string> Write(float[] sound, string language)
+    {
+        OfflineRecognizer model = await _model.ConfigureAwait(false);
+        var words = new List<string>();
+        foreach (var (from, length) in Pieces(sound))
+        {
+            using var s = model.CreateStream();
+            s.SetOption("language", language);
+            s.SetOption("max_tokens_per_second", "20");   // the engine's own 6 cuts quick Norwegian short
+            s.AcceptWaveform(Microphone.Rate, sound.AsSpan(from, length).ToArray());
+            model.Decode(s);
+            string text = s.Result.Text.Trim();
+            if (text.Length > 0) words.Add(text);
+        }
+        return string.Join(' ', words);
+    }
+
+    /// <summary>Long speech in pieces the model can hear, each cut where it is quietest in the last ten seconds.</summary>
+    internal static IEnumerable<(int From, int Length)> Pieces(float[] sound)
+    {
+        const int look = 10 * Microphone.Rate, step = Microphone.Rate / 10;
+        int from = 0;
+        while (sound.Length - from > LongestPiece)
+        {
+            int cut = Enumerable.Range(0, look / step)
+                .Select(i => from + LongestPiece - look + i * step)
+                .MinBy(at => Loudness(sound.AsSpan(at, step))) + step / 2;
+            yield return (from, cut - from);
+            from = cut;
+        }
+        yield return (from, sound.Length - from);
+    }
+
+    /// <summary>Whether anyone speaks in it. The model makes words up when it hears nothing.</summary>
+    internal static bool HasSpeech(float[] sound)
+    {
+        const int step = Microphone.Rate / 20;
+        for (int at = 0; at + step <= sound.Length; at += step)
+            if (Loudness(sound.AsSpan(at, step)) > 0.003) return true;
+        return false;
+    }
+
+    private static double Loudness(ReadOnlySpan<float> part)
+    {
+        double sum = 0;
+        foreach (float s in part) sum += s * s;
+        return Math.Sqrt(sum / part.Length);
+    }
+
+    public void Dispose() => _model.ContinueWith(m => m.Result.Dispose(), TaskContinuationOptions.OnlyOnRanToCompletion);
+}
