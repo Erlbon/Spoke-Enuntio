@@ -11,7 +11,7 @@ using Microsoft.Win32;
 namespace Enuntio;
 
 /// <summary>A message from Roda; which fields are there depends on <see cref="Op"/>.</summary>
-internal sealed record Request(string Op, string? Language, string? Voice, string? Speech, Dictionary<string, string>? Voices, Dictionary<string, string>? Texts);
+internal sealed record Request(string Op, string? Language, string? Voice, string? Speech, Dictionary<string, string>? Voices, Dictionary<string, string>? Texts, string? Captions, string? Place);
 
 internal sealed class Server
 {
@@ -41,8 +41,16 @@ internal sealed class Server
     private int _writing;
     private CancellationTokenSource? _reads;
 
+    private readonly CaptionBox _captionBox = new();
+    private string? _captionLanguage;   // the one used last
+    private Captions? _captions;
+    private PlayedSound? _played;
+    private long _playedSince;
+
     public Server()
     {
+        _captionBox.TurnedOff += StopCaptions;
+        _captionBox.Dragged += place => Tell(new { Event = "place", Place = place });
         _tooLong.Tick += (_, _) => StopSpeaking();
         _letGo.Tick += (_, _) => LetGo();
         // the key is let go on the lock screen, which tells nobody
@@ -52,7 +60,7 @@ internal sealed class Server
     public void Start(bool keys)
     {
         if (keys) _keys = Keys.Start(Pressed, _ui, Log);
-        Tell(new { Event = "ready", Keys = _keys != null, Texts = Texts.All });
+        Tell(new { Event = "ready", Keys = _keys != null, CanCaption = true, Texts = Texts.All });
         Task.Run(Listen);
     }
 
@@ -82,15 +90,23 @@ internal sealed class Server
             case "settings":
                 _language = r.Language ?? _language;
                 _voice = r.Voice ?? _voice;
-                if (r.Speech != _speechFolder && _microphone == null && _writing == 0) DropDictation();
+                if (r.Speech != _speechFolder)
+                {
+                    StopCaptions();
+                    if (_microphone == null && _writing == 0) DropDictation();
+                }
                 _speechFolder = r.Speech;
                 _voices = r.Voices ?? [];
+                _captionLanguage = r.Captions ?? _captionLanguage;
+                if (_captions == null) _captionBox.PlaceBefore = r.Place;
                 break;
             case "speak": StartSpeaking(); break;
             case "write": StopSpeaking(); break;
             case "read": Read(); break;
             case "quiet": _reads?.Cancel(); break;
-            case "letGo": LetGo(); break;
+            case "captions" when r.Language != null: StartCaptions(r.Language); break;
+            case "captions": StopCaptions(); break;
+            case "letGo": StopCaptions(); LetGo(); break;
             case "texts": Texts.Shown = r.Texts ?? []; break;
             default: Log($"\"{r.Op}\" is not known to this Enuntio"); break;
         }
@@ -100,6 +116,8 @@ internal sealed class Server
     {
         if (key == Key.SpeakDown) StartSpeaking();
         else if (key == Key.SpeakUp) StopSpeaking();
+        else if (key == Key.Captions && _captions != null) StopCaptions();
+        else if (key == Key.Captions) StartCaptions(_captionLanguage ?? _language);
         else if (_reads != null) _reads.Cancel();
         else Read();
     }
@@ -162,7 +180,7 @@ internal sealed class Server
             note = Texts.CouldNotWrite;
         }
         _writing--;
-        if (words == null && _writing == 0 && _microphone == null) DropDictation();   // the next try loads it anew
+        if (words == null && _writing == 0 && _microphone == null && _captions == null) DropDictation();   // the next try loads it anew
         if (note != null && _microphone == null) _box.Note(Texts.Of(note), to);
         Settle(keepBox: note != null);
     }
@@ -235,7 +253,85 @@ internal sealed class Server
         loudspeaker.PlayOut(stop);
     }
 
-    // Both
+    // Captions
+
+    private void StartCaptions(string language)
+    {
+        if (!Dictation.IsIn(_speechFolder)) { Tell(new { Event = "missing", Part = "speech" }); return; }
+        StopCaptions();
+        if (!OpenPlayed(Texts.CannotHear)) return;
+        _captionLanguage = language;
+        _letGo.Stop();
+        _captionBox.Starting(Texts.Of(language == "no" ? Texts.CaptionsNorwegian : Texts.CaptionsEnglish));
+        Dictation dictation = _dictation ??= new Dictation(_speechFolder!);
+        Captions? mine = null;
+        mine = _captions = new Captions(dictation, language, text => _ui.BeginInvoke(() => { if (_captions == mine) _captionBox.Say(text); }));
+        TellState();
+        Follow(mine, dictation);
+    }
+
+    private async void Follow(Captions captions, Dictation dictation)
+    {
+        try
+        {
+            await dictation.Loaded;
+            if (_captions == captions) _captionBox.Ready();
+            await captions.Work;
+        }
+        catch (Exception e)
+        {
+            Log($"captions: {e}");
+            if (_captions != captions) return;
+            StopCaptions();
+            if (_microphone == null && _writing == 0) DropDictation();   // the next try loads it anew
+            _box.Note(Texts.Of(Texts.CaptionsStopped), GetForegroundWindow());
+        }
+    }
+
+    private void StopCaptions()
+    {
+        if (_captions == null) return;
+        _played?.Dispose();
+        _played = null;
+        _captions.Dispose();
+        _captions = null;
+        _captionBox.Away();
+        Settle(keepBox: true);
+    }
+
+    /// <summary>Opens what the PC plays, or says why not.</summary>
+    private bool OpenPlayed(string otherwise)
+    {
+        try
+        {
+            PlayedSound? mine = null;
+            mine = _played = new PlayedSound(sound => _captions?.Hear(sound), e => _ui.BeginInvoke(() => { if (_played == mine) Reopen(e); }));
+            _played.Start();
+            _playedSince = Environment.TickCount64;
+            return true;
+        }
+        catch (Exception e) when (e is SoundException or COMException or EntryPointNotFoundException)
+        {
+            Log($"what the PC plays: {e.Message}");
+            _played?.Dispose();
+            _played = null;
+            _box.Note(Texts.Of(otherwise), GetForegroundWindow());
+            return false;
+        }
+    }
+
+    /// <summary>Windows takes the sound away when its loudspeaker changes; it can be opened again at once.</summary>
+    private void Reopen(Exception why)
+    {
+        Log($"what the PC plays: {why.Message}");
+        bool atOnce = Environment.TickCount64 - _playedSince < 2000;
+        _played?.Dispose();
+        _played = null;
+        if (atOnce) _box.Note(Texts.Of(Texts.CaptionsStopped), GetForegroundWindow());
+        if (atOnce || !OpenPlayed(Texts.CaptionsStopped)) StopCaptions();
+    }
+
+    // All of them
 
     /// <summary>After something ended: the box goes unless it says something, and the models go when nobody has used them for a while.</summary>
     private void Settle(bool keepBox)
@@ -243,13 +339,13 @@ internal sealed class Server
         bool busy = _microphone != null || _writing > 0 || _reads != null;
         if (!busy && !keepBox) _box.Away();
         _letGo.Stop();
-        if (!busy) _letGo.Start();
+        if (!busy && _captions == null) _letGo.Start();
         TellState();
     }
 
     private void LetGo()
     {
-        if (_microphone != null || _writing > 0 || _reads != null) return;
+        if (_microphone != null || _writing > 0 || _reads != null || _captions != null) return;
         _letGo.Stop();
         DropDictation();
         _reading?.Dispose();
@@ -262,7 +358,7 @@ internal sealed class Server
         _dictation = null;
     }
 
-    private void TellState() => Tell(new { Event = "state", Speaking = _microphone != null, Writing = _writing > 0, Reading = _reads != null });
+    private void TellState() => Tell(new { Event = "state", Speaking = _microphone != null, Writing = _writing > 0, Reading = _reads != null, Captions = _captions?.Language });
 
     private void Tell(object message) => WriteLine(_out, JsonSerializer.Serialize(message, JsonSerializerOptions.Web));
 

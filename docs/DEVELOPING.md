@@ -28,22 +28,24 @@ enuntio.exe serve [--keys]
 - Each message is one line of JSON (camelCase, UTF-8) on its input or its output. Its error output is lines for Roda's log.
 - **Add fields and messages, but never rename or remove them.** Each side ignores what it does not know.
 
-With `--keys`, a low-level keyboard hook takes Win+H and Win+Shift+H before Windows sees them.
+With `--keys`, a low-level keyboard hook takes Win+H, Win+Shift+H and Win+Ctrl+L before Windows sees them.
 
 | Roda says (`op`) | Fields | What happens |
 |---|---|---|
-| `settings` | `language`: `no` or `en`; `voice`: the voice for English; `speech`: the model's folder; `voices`: each voice's name and its folder | What Enuntio uses from now on. Sent first, and at every change |
+| `settings` | `language`: `no` or `en`; `voice`: the voice for English; `speech`: the model's folder; `voices`: each voice's name and its folder; `captions`: the language the captions' key turns on; `place`: where the captions were dragged to | What Enuntio uses from now on. Sent first, and at every change |
 | `speak` | | It listens, as when Win+H goes down. The words go to the window in front at this moment |
 | `write` | | It stops listening and writes the words, as when the key comes up |
 | `read` | | It reads the marked text of the window in front |
 | `quiet` | | It stops reading |
-| `letGo` | | It closes the model and the voice, so that their files can be changed |
+| `captions` | `language`: `no` or `en`, or none | It writes what the PC plays on the screen, or stops |
+| `letGo` | | It stops the captions and closes the model and the voice, so that their files can be changed |
 | `texts` | `texts`: English to the user's language | The words Enuntio shows from now on |
 
 | Enuntio says (`event`) | Fields | When |
 |---|---|---|
-| `ready` | `keys` (the hook is in place), `texts` (every text Enuntio has, in English) | Once, at the start |
-| `state` | `speaking`, `writing`, `reading` | One of them changed |
+| `ready` | `keys` (the hook is in place), `canCaption`, `texts` (every text Enuntio has, in English) | Once, at the start |
+| `state` | `speaking`, `writing`, `reading`, and `captions`: their language, or none | One of them changed |
+| `place` | `place` | The captions were dragged. Send it back in `settings` |
 | `missing` | `part`: `speech`, or a voice's name | It was asked for something whose files are not there |
 
 The voices are `norwegian`, `alba`, `jenny` and `aru`. All texts are in `Texts.cs`. When you change one, also change it in

@@ -12,6 +12,10 @@ internal sealed class Dictation(string folder) : IDisposable
     internal const int LongestPiece = 28 * Microphone.Rate;
 
     private readonly Task<OfflineRecognizer> _model = Task.Run(() => Load(folder));
+    private readonly SemaphoreSlim _one = new(1);   // speaking and captions at the same time: each piece waits for its turn
+
+    /// <summary>Ends when the model is loaded.</summary>
+    public Task Loaded => _model;
 
     public static bool IsIn(string? folder) => folder != null && File.Exists(Path.Combine(folder, "turbo-encoder.int8.onnx"));
 
@@ -37,13 +41,18 @@ internal sealed class Dictation(string folder) : IDisposable
         var words = new List<string>();
         foreach (var (from, length) in Pieces(sound))
         {
-            using var s = model.CreateStream();
-            s.SetOption("language", language);
-            s.SetOption("max_tokens_per_second", "20");   // the engine's own 6 cuts quick Norwegian short
-            s.AcceptWaveform(Microphone.Rate, sound.AsSpan(from, length).ToArray());
-            model.Decode(s);
-            string text = s.Result.Text.Trim();
-            if (text.Length > 0) words.Add(text);
+            await _one.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                using var s = model.CreateStream();
+                s.SetOption("language", language);
+                s.SetOption("max_tokens_per_second", "20");   // the engine's own 6 cuts quick Norwegian short
+                s.AcceptWaveform(Microphone.Rate, sound.AsSpan(from, length).ToArray());
+                model.Decode(s);
+                string text = s.Result.Text.Trim();
+                if (text.Length > 0) words.Add(text);
+            }
+            finally { _one.Release(); }
         }
         return string.Join(' ', words);
     }
@@ -80,5 +89,9 @@ internal sealed class Dictation(string folder) : IDisposable
         return Math.Sqrt(sum / part.Length);
     }
 
-    public void Dispose() => _model.ContinueWith(m => m.Result.Dispose(), TaskContinuationOptions.OnlyOnRanToCompletion);
+    public void Dispose() => _model.ContinueWith(m =>
+    {
+        _one.Wait();   // for the captions' last piece; never released, so nothing reaches a model that is gone
+        m.Result.Dispose();
+    }, TaskContinuationOptions.OnlyOnRanToCompletion);
 }

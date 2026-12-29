@@ -19,6 +19,11 @@ internal static class Texts
     internal const string CouldNotWrite = "The speech could not be turned into words";
     internal const string CouldNotRead = "The text could not be read aloud";
     internal const string NothingMarked = "No text is marked";
+    internal const string CaptionsNorwegian = "Captions · Norwegian";
+    internal const string CaptionsEnglish = "Captions · English";
+    internal const string CaptionsOff = "Turn captions off";
+    internal const string CannotHear = "Windows does not let Enuntio hear what the PC plays";
+    internal const string CaptionsStopped = "The captions stopped";
 
     /// <summary>Every text above, in English.</summary>
     public static readonly IReadOnlyList<string> All = typeof(Texts)
