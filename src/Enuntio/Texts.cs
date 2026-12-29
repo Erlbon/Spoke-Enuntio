@@ -8,7 +8,7 @@ internal static class Texts
 {
     internal const string ListeningNorwegian = "Listening · Norwegian";
     internal const string ListeningEnglish = "Listening · English";
-    internal const string Writing = "Writing";
+    internal const string Writing = "Writing…";
     internal const string GettingTheVoice = "Getting the voice ready";
     internal const string HoldIt = "Hold Win+H for as long as you speak";
     internal const string NothingHeard = "Nothing was heard. Is the right microphone chosen in Windows' sound settings, and may programs use it?";
