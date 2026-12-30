@@ -56,6 +56,7 @@ Roda's `texts.json`.
 You need the .NET 10 SDK, and Visual Studio or its Build Tools with C++ and CMake for espeak-ng.
 
 ```powershell
+git submodule update --init   # Roda-Look, the box Roda and its Spokes share
 espeak-ng\build.ps1
 dotnet test Spoke-Enuntio.slnx -p:Platform=x64
 ```

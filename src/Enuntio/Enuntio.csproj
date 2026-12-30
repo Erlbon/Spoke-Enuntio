@@ -42,4 +42,6 @@
     <Error Condition="!Exists('$(MSBuildThisFileDirectory)../../espeak-ng/out/espeak-ng/espeak-ng.exe')" Text="Run espeak-ng/build.ps1 first." />
   </Target>
 
+  <Import Project="..\..\Roda-Look\Roda-Look.props" />
+
 </Project>

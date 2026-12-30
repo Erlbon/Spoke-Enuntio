@@ -8,6 +8,7 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Shapes;
 using System.Windows.Threading;
+using Roda.Common;
 using Path = System.Windows.Shapes.Path;
 
 namespace Enuntio;
@@ -31,12 +32,12 @@ internal sealed class Box : OnTop
     public Box() : base(clickThrough: true)
     {
         SizeToContent = SizeToContent.WidthAndHeight;
-        Content = new Border
+        Content = new DecoBorder
         {
             Background = Dark,
             BorderBrush = Edge,
             BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(10),
+            CornerRadius = new CornerRadius(6),
             Padding = new Thickness(16, 9, 18, 9),
             Child = new StackPanel { Orientation = Orientation.Horizontal, Children = { _microphone, _wheel, _words, _time } },
         };

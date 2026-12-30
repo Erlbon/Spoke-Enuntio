@@ -9,6 +9,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Shapes;
 using System.Windows.Threading;
+using Roda.Common;
 using Path = System.Windows.Shapes.Path;
 
 namespace Enuntio;
@@ -51,9 +52,9 @@ internal sealed class CaptionBox : OnTop
             Focusable = false, Cursor = Cursors.Hand, Template = CrossTemplate(),
         };
         _cross.Click += (_, _) => TurnedOff?.Invoke();
-        Content = new Border
+        Content = new DecoBorder
         {
-            Background = Dark, BorderBrush = Edge, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(10),
+            Background = Dark, BorderBrush = Edge, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(6),
             Child = new Grid { Children = { _lines, _start, _cross } },
         };
         MouseLeftButtonDown += (_, _) => Drag();
@@ -134,9 +135,9 @@ internal sealed class CaptionBox : OnTop
         lines.SetValue(Path.DataProperty, Geometry.Parse("M8 8L18 18M18 8L8 18"));
         lines.SetValue(Shape.StrokeProperty, new SolidColorBrush(Color.FromRgb(0xB8, 0xB8, 0xB8)));
         lines.SetValue(Shape.StrokeThicknessProperty, 1.6);
-        var back = new FrameworkElementFactory(typeof(Border), "back");
+        var back = new FrameworkElementFactory(typeof(DecoBorder), "back");
         back.SetValue(Border.BackgroundProperty, Brushes.Transparent);
-        back.SetValue(Border.CornerRadiusProperty, new CornerRadius(5));
+        back.SetValue(Border.CornerRadiusProperty, new CornerRadius(4));
         back.AppendChild(lines);
         var template = new ControlTemplate(typeof(Button)) { VisualTree = back };
         var over = new Trigger { Property = IsMouseOverProperty, Value = true };
