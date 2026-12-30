@@ -29,6 +29,7 @@
     <PackageDownload Include="org.k2fsa.sherpa.onnx.runtime.win-x64" Version="[2.0.4]" />
     <Reference Include="sherpa-onnx"><HintPath>$(Sherpa)sherpa-onnx.dll</HintPath></Reference>
     <None Include="$(SherpaWindows)onnxruntime.dll;$(SherpaWindows)sherpa-onnx-c-api.dll" LinkBase="." CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <None Include="silero_vad.onnx" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     <InternalsVisibleTo Include="Enuntio.Tests" />
     <Using Include="System.IO" />
   </ItemGroup>

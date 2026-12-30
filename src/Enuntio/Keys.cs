@@ -93,8 +93,9 @@ internal sealed class Keys : IDisposable
                     _down = null;
                     if (held == Key.SpeakDown) Tell(Key.SpeakUp);
                 }
-                if (_down == null && Meant(k.Vk) is { } key)
+                if (Meant(k.Vk) is { } key)
                 {
+                    if (_down == Key.SpeakDown) Tell(Key.SpeakUp);   // the other key ends here: it may have been let go unheard too
                     _down = key;
                     _downKey = k.Vk;
                     Input.PressNothing();   // or letting go of Win opens Start: Windows saw no other key

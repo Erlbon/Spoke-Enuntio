@@ -259,13 +259,13 @@ internal sealed class Server
     {
         if (!Dictation.IsIn(_speechFolder)) { Tell(new { Event = "missing", Part = "speech" }); return; }
         StopCaptions();
-        if (!OpenPlayed(Texts.CannotHear)) return;
-        _captionLanguage = language;
         _letGo.Stop();
-        _captionBox.Starting(Texts.Of(language == "no" ? Texts.CaptionsNorwegian : Texts.CaptionsEnglish));
         Dictation dictation = _dictation ??= new Dictation(_speechFolder!);
         Captions? mine = null;
         mine = _captions = new Captions(dictation, language, text => _ui.BeginInvoke(() => { if (_captions == mine) _captionBox.Say(text); }));
+        if (!OpenPlayed(Texts.CannotHear)) { StopCaptions(); return; }
+        _captionLanguage = language;
+        _captionBox.Starting(Texts.Of(language == "no" ? Texts.CaptionsNorwegian : Texts.CaptionsEnglish));
         TellState();
         Follow(mine, dictation);
     }
@@ -306,15 +306,12 @@ internal sealed class Server
         {
             PlayedSound? mine = null;
             mine = _played = new PlayedSound(sound => _captions?.Hear(sound), e => _ui.BeginInvoke(() => { if (_played == mine) Reopen(e); }));
-            _played.Start();
             _playedSince = Environment.TickCount64;
             return true;
         }
-        catch (Exception e) when (e is SoundException or COMException or EntryPointNotFoundException)
+        catch (Exception e)
         {
             Log($"what the PC plays: {e.Message}");
-            _played?.Dispose();
-            _played = null;
             _box.Note(Texts.Of(otherwise), GetForegroundWindow());
             return false;
         }

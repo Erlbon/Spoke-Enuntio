@@ -35,13 +35,13 @@ internal sealed class Dictation(string folder) : IDisposable
     }
 
     /// <param name="language">"no" or "en". The model is always told: left to itself it takes short Norwegian for Swedish.</param>
-    public async Task<string> Write(float[] sound, string language)
+    public async Task<string> Write(float[] sound, string language, CancellationToken stop = default)
     {
         OfflineRecognizer model = await _model.ConfigureAwait(false);
         var words = new List<string>();
         foreach (var (from, length) in Pieces(sound))
         {
-            await _one.WaitAsync().ConfigureAwait(false);
+            await _one.WaitAsync(stop).ConfigureAwait(false);
             try
             {
                 using var s = model.CreateStream();

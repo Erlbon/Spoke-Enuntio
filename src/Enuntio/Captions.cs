@@ -1,11 +1,12 @@
 // What the PC plays, written down while it plays. Whisper needs a phrase to work on, so a first version is written while the
 // phrase is still going, again and again as it grows, and the last one when it ends.
 
+using System.Text.RegularExpressions;
 using System.Threading.Channels;
 
 namespace Enuntio;
 
-internal sealed class Captions : IDisposable
+internal sealed partial class Captions : IDisposable
 {
     private const int Rate = PlayedSound.Rate;
     private const int ShownLetters = 400;   // more than the box has room for
@@ -15,7 +16,8 @@ internal sealed class Captions : IDisposable
     private readonly Action<string> _show;
     private readonly Channel<float[]> _sound = Channel.CreateUnbounded<float[]>();
     private readonly CancellationTokenSource _stop = new();
-    private readonly Phrases _phrases = new();
+    private readonly SpeechDetector _detector = new();
+    private readonly Phrases _phrases;
     private string _said = "";
 
     /// <param name="show">Called with all the text there is room for, on any thread; with none when nobody has spoken for a while.</param>
@@ -24,7 +26,8 @@ internal sealed class Captions : IDisposable
         _dictation = dictation;
         Language = language;
         _show = show;
-        Work = Task.Run(Write);
+        _phrases = new Phrases(_detector.IsSpeech);
+        Work = Task.Run(Follow);
     }
 
     public string Language { get; }
@@ -36,7 +39,7 @@ internal sealed class Captions : IDisposable
 
     public void Dispose() => _stop.Cancel();
 
-    private async Task Write()
+    private async Task Follow()
     {
         int heard = 0;
         bool shown = false;
@@ -50,16 +53,17 @@ internal sealed class Captions : IDisposable
                 if (_phrases.Finished.TryDequeue(out float[]? phrase))
                 {
                     heard = 0;
-                    string text = await _dictation.Write(Louder(phrase), Language);
+                    string text = await Write(phrase);
                     _said = $"{_said} {text}".Trim();
                     if (_said.Length > ShownLetters) _said = _said[(_said.IndexOf(' ', _said.Length - ShownLetters) + 1)..];
+                    if (text.Length == 0 && shown) _show(_said);   // the first version was no words after all
                     Show(text);
                 }
                 else if (_phrases.SoFar - heard >= Rate && _phrases.SoFar >= 3 * Rate / 2)
                 {
                     float[] soFar = _phrases.Current();
                     heard = soFar.Length;
-                    string text = await _dictation.Write(Louder(soFar), Language);
+                    string text = await Write(soFar);
                     Show(text, soFar: true);
                 }
                 if (shown && Environment.TickCount64 - lastWords > GoneAfter.TotalMilliseconds)
@@ -70,6 +74,7 @@ internal sealed class Captions : IDisposable
             }
         }
         catch (OperationCanceledException) { }
+        finally { _detector.Dispose(); }
 
         void Show(string text, bool soFar = false)
         {
@@ -80,6 +85,14 @@ internal sealed class Captions : IDisposable
         }
     }
 
+    private async Task<string> Write(float[] phrase) => WithoutMadeUp(await _dictation.Write(Louder(phrase), Language, _stop.Token));
+
+    /// <summary>The model learned from subtitles, and writes their credits and signs (*music*) for a sound that is no speech.</summary>
+    internal static string WithoutMadeUp(string text) => MadeUp().Replace(text, "").Trim();
+
+    [GeneratedRegex(@"\*[^*]*\*|\[[^\]]*\]|\([^)]*\)|♪|(?<=^|[.!?…] ?)(Teksting|Undertekst(er|ing)?|Tekstet|Subtitles|Captions|Transcription) (av|by) [A-ZÆØÅ][^.!?]*[.!?]?")]
+    private static partial Regex MadeUp();
+
     /// <summary>The model hears quiet speech badly, and a program may play as quietly as it likes.</summary>
     private static float[] Louder(float[] sound)
     {
@@ -89,17 +102,16 @@ internal sealed class Captions : IDisposable
 }
 
 /// <summary>Cuts sound into phrases. One ends at a short pause; speech without pauses is cut where it is quietest.</summary>
-internal sealed class Phrases
+internal sealed class Phrases(Func<float[], bool> isSpeech)
 {
     private const int Rate = PlayedSound.Rate, Step = Rate / 20;
     internal const int Longest = 8 * Rate;
-    private const int Shortest = 3 * Rate / 2, Pause = 8 * Step, Before = 4 * Step, TooLate = 20 * Rate;
+    private const int Shortest = 3 * Rate / 2, Pause = 8 * Step, Before = 8 * Step, TooLate = 20 * Rate;
 
     private readonly List<float> _sound = [];   // the phrase that is going, or the last moment before one
     private readonly List<float> _rest = [];    // less than a step
     private bool _going;
     private int _quiet;
-    private double _loudest;
 
     public Queue<float[]> Finished { get; } = new();
 
@@ -112,7 +124,7 @@ internal sealed class Phrases
     {
         _rest.AddRange(sound);
         int at = 0;
-        for (; at + Step <= _rest.Count; at += Step) AddStep(_rest.GetRange(at, Step));
+        for (; at + Step <= _rest.Count; at += Step) AddStep([.. _rest.GetRange(at, Step)]);
         _rest.RemoveRange(0, at);
     }
 
@@ -124,12 +136,9 @@ internal sealed class Phrases
         return skipped;
     }
 
-    private void AddStep(List<float> step)
+    private void AddStep(float[] step)
     {
-        double loud = Loudness(step);
-        // measured against the loudest of late, because a program may play as quietly as it likes
-        _loudest = Math.Max(loud, _loudest * 0.9965);   // half after ten seconds
-        bool speech = loud > Math.Max(0.0002, _loudest * 0.08);
+        bool speech = isSpeech(step);
         _sound.AddRange(step);
         if (!_going)
         {

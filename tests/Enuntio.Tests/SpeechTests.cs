@@ -60,12 +60,11 @@ public class SpeechTests
     [InlineData("Bergen 2026", "en", "en")]
     public void The_language_is_told_by_the_small_words(string text, string otherwise, string language) => Assert.Equal(language, Language.Of(text, otherwise));
 
-    [Theory]
-    [InlineData(0.1f)]
-    [InlineData(0.001f)]   // a program may play as quietly as it likes
-    public void Captions_cut_at_pauses_and_silence_is_no_phrase(float loud)
+    [Fact]
+    public void Captions_cut_at_pauses_and_silence_is_no_phrase()
     {
-        var phrases = new Phrases();
+        const float loud = 0.1f;
+        var phrases = new Phrases(IsLoud);
         phrases.Add(new float[5 * Second]);
         Assert.Equal(0, phrases.SoFar);
         phrases.Add(Tone(2 * Second, loud));
@@ -78,11 +77,20 @@ public class SpeechTests
     [Fact]
     public void Captions_of_speech_without_pauses_lose_nothing()
     {
-        var phrases = new Phrases();
+        var phrases = new Phrases(IsLoud);
         phrases.Add(Tone(20 * Second, 0.1f));
         Assert.All(phrases.Finished, f => Assert.InRange(f.Length, 1, Phrases.Longest));
         Assert.Equal(20 * Second, phrases.Finished.Sum(f => f.Length) + phrases.SoFar);
     }
+
+    [Theory]
+    [InlineData("Teksting av Nicolai Winther", "")]
+    [InlineData("*Dramatic music*", "")]
+    [InlineData("[Applause] Good evening.", "Good evening.")]
+    [InlineData("Hun jobber med teksting av filmer.", "Hun jobber med teksting av filmer.")]
+    public void Captions_leave_out_what_the_model_makes_up(string written, string shown) => Assert.Equal(shown, Captions.WithoutMadeUp(written));
+
+    private static bool IsLoud(float[] sound) => sound.Max() > 0.05f;
 
     private static float[] Tone(int length, float loud) => [.. Enumerable.Range(0, length).Select(i => i % 2 == 0 ? loud : -loud)];
 

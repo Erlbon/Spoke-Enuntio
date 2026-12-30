@@ -38,6 +38,7 @@ internal sealed class CaptionBox : OnTop
     public CaptionBox() : base(clickThrough: false)
     {
         Width = 760;
+        Left = -30000;   // until it has its place, or it would flash somewhere else first
         SizeToContent = SizeToContent.Height;
         Cursor = Cursors.SizeAll;
         Canvas.SetBottom(_text, 0);
@@ -117,6 +118,7 @@ internal sealed class CaptionBox : OnTop
 
     private void Drag()
     {
+        if (Mouse.LeftButton != MouseButtonState.Pressed) return;   // let go already
         var before = Place;
         DragMove();
         if (Place == before) return;

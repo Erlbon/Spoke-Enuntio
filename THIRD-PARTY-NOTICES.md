@@ -18,11 +18,16 @@ voices. https://github.com/k2-fsa/sherpa-onnx, Copyright 2019-2023 Xiaomi Corpor
 
 `onnxruntime.dll`: https://github.com/microsoft/onnxruntime, Copyright (c) Microsoft Corporation.
 
+## Silero VAD (MIT)
+
+`silero_vad.onnx`: tells the captions whether anyone speaks. https://github.com/snakers4/silero-vad, Copyright (c) 2020-present
+Silero Team. The file is the one that the makers of sherpa-onnx publish.
+
 ## .NET (MIT)
 
 In the larger of the two release files: https://github.com/dotnet, Copyright (c) .NET Foundation and Contributors.
 
-The MIT License, for ONNX Runtime, .NET and Whisper:
+The MIT License, for ONNX Runtime, Silero VAD, .NET and Whisper:
 
 ```text
 Permission is hereby granted, free of charge, to any person obtaining a copy

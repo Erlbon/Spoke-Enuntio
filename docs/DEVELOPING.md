@@ -93,5 +93,9 @@ a new release (`parts-2`), so that an older Roda still finds its own.
 - Whisper hears 30 seconds at a time. Longer speech is cut at its quietest spot.
 - Whisper is told the language. Left to itself, it takes short Norwegian for Swedish.
 - It makes words up when it hears nothing, so a recording without speech never reaches it.
+- The captions hear every program except Enuntio and what it starts (Windows' process loopback), so they do not write down what
+  it reads aloud.
+- For the captions, the small Silero model tells speech from music. A phrase is written again and again while it is spoken, and
+  the last time when it ends.
 - espeak-ng leaves the punctuation out. Enuntio asks for each clause by itself and puts the marks back, or the voice reads
   without pauses.

@@ -11,74 +11,87 @@ internal sealed class PlayedSound : IDisposable
 
     private const int Shared = 0;
     private const uint Loopback = 0x00020000, ByEvent = 0x00040000, Convert = 0x80000000;
+    private const int TimedOut = unchecked((int)0x800705B4);
     private const uint Silent = 2;   // AUDCLNT_BUFFERFLAGS_SILENT
 
-    private readonly IAudioClient _client;
-    private readonly IAudioCaptureClient _capture;
     private readonly AutoResetEvent _filled = new(false);
     private readonly Action<float[]> _heard;
     private readonly Action<Exception> _broke;
-    private readonly Thread _reader;
+    private readonly Thread _listener;
     private volatile bool _stopping;
 
+    /// <summary>Opens it and listens from then on, or fails.</summary>
     /// <param name="heard">Called on a thread of its own, about ten times a second, also while nothing plays.</param>
     /// <param name="broke">Called once, on that thread, when Windows takes the sound away.</param>
     public PlayedSound(Action<float[]> heard, Action<Exception> broke)
     {
         _heard = heard;
         _broke = broke;
-        _client = Activate();
-        var format = Wave.Format.Mono16(Rate);
-        Check(_client.Initialize(Shared, Loopback | ByEvent | Convert, 2_000_000, 0, ref format, 0));
-        Check(_client.SetEventHandle(_filled.SafeWaitHandle.DangerousGetHandle()));
-        Guid capture = typeof(IAudioCaptureClient).GUID;
-        Check(_client.GetService(ref capture, out object service));
-        _capture = (IAudioCaptureClient)service;
-        _reader = new Thread(Read) { IsBackground = true, Name = "What the PC plays" };
+        var opened = new TaskCompletionSource();
+        // all of it on this one thread: Windows' objects for sound work only where they were made
+        _listener = new Thread(() => Listen(opened)) { IsBackground = true, Name = "What the PC plays" };
+        _listener.Start();
+        opened.Task.GetAwaiter().GetResult();
     }
 
-    public void Start()
+    private void Listen(TaskCompletionSource opened)
     {
-        Check(_client.Start());
-        _reader.Start();
+        IAudioClient? client = null;
+        IAudioCaptureClient? capture = null;
+        try
+        {
+            client = Activate();
+            var format = Wave.Format.Mono16(Rate);
+            Check(client.Initialize(Shared, Loopback | ByEvent | Convert, 2_000_000, 0, ref format, 0));
+            Check(client.SetEventHandle(_filled.SafeWaitHandle.DangerousGetHandle()));
+            Guid kind = typeof(IAudioCaptureClient).GUID;
+            Check(client.GetService(ref kind, out object service));
+            capture = (IAudioCaptureClient)service;
+            Check(client.Start());
+            opened.SetResult();
+            Read(capture);
+            client.Stop();
+        }
+        catch (Exception e)
+        {
+            if (!opened.TrySetException(e) && !_stopping) _broke(e);
+        }
+        finally
+        {
+            if (capture != null) Marshal.ReleaseComObject(capture);
+            if (client != null) Marshal.ReleaseComObject(client);
+        }
     }
 
-    private void Read()
+    private void Read(IAudioCaptureClient capture)
     {
         const int part = Rate / 10;
         var waiting = new List<float>();
-        try
+        while (!_stopping)
         {
-            while (!_stopping)
+            // some programs leave Windows with nothing to give when they stop playing; that is silence too
+            if (!_filled.WaitOne(200)) waiting.AddRange(new float[Rate / 5]);
+            Check(capture.GetNextPacketSize(out uint next));
+            while (next > 0)
             {
-                // some programs leave Windows with nothing to give when they stop playing; that is silence too
-                if (!_filled.WaitOne(200)) waiting.AddRange(new float[Rate / 5]);
-                Check(_capture.GetNextPacketSize(out uint next));
-                while (next > 0)
-                {
-                    Check(_capture.GetBuffer(out IntPtr data, out uint frames, out uint flags, out _, out _));
-                    var sound = new short[frames];
-                    if ((flags & Silent) == 0) Marshal.Copy(data, sound, 0, sound.Length);
-                    Check(_capture.ReleaseBuffer(frames));
-                    waiting.AddRange(sound.Select(s => s / 32768f));
-                    Check(_capture.GetNextPacketSize(out next));
-                }
-                if (waiting.Count < part) continue;
-                _heard([.. waiting]);
-                waiting.Clear();
+                Check(capture.GetBuffer(out IntPtr data, out uint frames, out uint flags, out _, out _));
+                var sound = new short[frames];
+                if ((flags & Silent) == 0) Marshal.Copy(data, sound, 0, sound.Length);
+                Check(capture.ReleaseBuffer(frames));
+                waiting.AddRange(sound.Select(s => s / 32768f));
+                Check(capture.GetNextPacketSize(out next));
             }
+            if (waiting.Count < part) continue;
+            _heard([.. waiting]);
+            waiting.Clear();
         }
-        catch (SoundException e) { if (!_stopping) _broke(e); }
     }
 
     public void Dispose()
     {
         _stopping = true;
         _filled.Set();
-        if (_reader.IsAlive && Thread.CurrentThread != _reader) _reader.Join();
-        _client.Stop();
-        Marshal.ReleaseComObject(_capture);
-        Marshal.ReleaseComObject(_client);
+        _listener.Join();
         _filled.Dispose();
     }
 
@@ -101,7 +114,7 @@ internal sealed class PlayedSound : IDisposable
             var done = new Activation();
             Guid client = typeof(IAudioClient).GUID;
             Check(ActivateAudioInterfaceAsync("VAD\\Process_Loopback", ref client, variant, done, out IActivateAudioInterfaceAsyncOperation operation));
-            done.Done.WaitOne();
+            if (!done.Done.WaitOne(5000)) throw new SoundException("what the PC plays", TimedOut);
             Check(operation.GetActivateResult(out int result, out object made));
             Check(result);
             return (IAudioClient)made;
