@@ -7,7 +7,7 @@ $dir = Join-Path ([IO.Path]::GetTempPath()) "enuntio-$([guid]::NewGuid().ToStrin
 Expand-Archive $Zip $dir
 $has = (Get-Item (Join-Path $dir 'enuntio.exe')).VersionInfo.FileVersion
 if ($has -ne $Version) { throw "enuntio.exe has version $has, not $Version" }
-foreach ($file in 'onnxruntime.dll', 'sherpa-onnx-c-api.dll', 'espeak-ng\COPYING', 'LICENSE', 'THIRD-PARTY-NOTICES.md', 'part.json') {
+foreach ($file in 'onnxruntime.dll', 'sherpa-onnx-c-api.dll', 'silero_vad.onnx', 'espeak-ng\COPYING', 'LICENSE', 'THIRD-PARTY-NOTICES.md', 'part.json') {
     if (-not (Test-Path (Join-Path $dir $file))) { throw "$file is not in the zip" }
 }
 

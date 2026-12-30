@@ -60,6 +60,40 @@ public class SpeechTests
     [InlineData("Bergen 2026", "en", "en")]
     public void The_language_is_told_by_the_small_words(string text, string otherwise, string language) => Assert.Equal(language, Language.Of(text, otherwise));
 
+    [Fact]
+    public void Captions_cut_at_pauses_and_silence_is_no_phrase()
+    {
+        const float loud = 0.1f;
+        var phrases = new Phrases(IsLoud);
+        phrases.Add(new float[5 * Second]);
+        Assert.Equal(0, phrases.SoFar);
+        phrases.Add(Tone(2 * Second, loud));
+        Assert.InRange(phrases.SoFar, 2 * Second, 2.5 * Second);
+        phrases.Add([.. new float[Second], .. Tone(3 * Second, loud), .. new float[5 * Second]]);
+        Assert.Equal(0, phrases.SoFar);
+        Assert.Equal([2, 3], phrases.Finished.Select(f => f.Length / Second));
+    }
+
+    [Fact]
+    public void Captions_of_speech_without_pauses_lose_nothing()
+    {
+        var phrases = new Phrases(IsLoud);
+        phrases.Add(Tone(20 * Second, 0.1f));
+        Assert.All(phrases.Finished, f => Assert.InRange(f.Length, 1, Phrases.Longest));
+        Assert.Equal(20 * Second, phrases.Finished.Sum(f => f.Length) + phrases.SoFar);
+    }
+
+    [Theory]
+    [InlineData("Teksting av Nicolai Winther", "")]
+    [InlineData("*Dramatic music*", "")]
+    [InlineData("[Applause] Good evening.", "Good evening.")]
+    [InlineData("Hun jobber med teksting av filmer.", "Hun jobber med teksting av filmer.")]
+    public void Captions_leave_out_what_the_model_makes_up(string written, string shown) => Assert.Equal(shown, Captions.WithoutMadeUp(written));
+
+    private static bool IsLoud(float[] sound) => sound.Max() > 0.05f;
+
+    private static float[] Tone(int length, float loud) => [.. Enumerable.Range(0, length).Select(i => i % 2 == 0 ? loud : -loud)];
+
     /// <summary>What a voice reads aloud, the speech model writes down. Needs the parts (docs/DEVELOPING.md), so it runs only
     /// where ENUNTIO_PARTS names their folder.</summary>
     [Theory]
@@ -78,6 +112,29 @@ public class SpeechTests
 
         // a voice says it a little differently each time, so one word may be heard wrong
         Assert.True(Words(text).Except(Words(written)).Count() <= 1, written);
+    }
+
+    [Fact]
+    public async Task What_is_read_aloud_gets_captions_and_they_go_away()
+    {
+        if (Environment.GetEnvironmentVariable("ENUNTIO_PARTS") is not { } parts) return;
+        const string text = "The weather is nice today, and we will walk to the harbour.";
+        float[] spoken;
+        using (var reading = new Reading(Path.Combine(parts, "alba"))) spoken = To16000(reading.Say(text), reading.Rate);
+        using var dictation = new Dictation(Path.Combine(parts, "speech"));
+        await dictation.Loaded;
+        var shown = new List<string>();
+        using var captions = new Captions(dictation, "en", shown.Add);
+
+        foreach (float[] part in spoken.Select(s => s / 50).Concat(new float[12 * Second]).Chunk(Second / 10))   // quiet, and at the pace it is heard
+        {
+            captions.Hear(part);
+            await Task.Delay(100);
+        }
+
+        Assert.True(shown.Count > 2, string.Join(" | ", shown));   // a first version came while it was still read
+        Assert.True(Words(text).Except(Words(shown[^2])).Count() <= 1, shown[^2]);
+        Assert.Equal("", shown[^1]);
     }
 
     private static string[] Words(string text) => new string(text.ToLowerInvariant().Where(c => char.IsLetter(c) || c == ' ').ToArray()).Split(' ');
