@@ -34,8 +34,9 @@ internal sealed class Dictation(string folder) : IDisposable
         return new OfflineRecognizer(c);
     }
 
-    /// <param name="language">"no" or "en". The model is always told: left to itself it takes short Norwegian for Swedish.</param>
-    public async Task<string> Write(float[] sound, string language, CancellationToken stop = default)
+    /// <param name="language">"no", "en", or "auto"/empty to let Whisper detect the spoken language.</param>
+    /// <param name="translate">When true, asks Whisper to translate spoken audio directly into English.</param>
+    public async Task<string> Write(float[] sound, string language, CancellationToken stop = default, bool translate = false)
     {
         OfflineRecognizer model = await _model.ConfigureAwait(false);
         var words = new List<string>();
@@ -45,7 +46,9 @@ internal sealed class Dictation(string folder) : IDisposable
             try
             {
                 using var s = model.CreateStream();
-                s.SetOption("language", language);
+                if (!string.IsNullOrWhiteSpace(language) && !string.Equals(language, "auto", StringComparison.OrdinalIgnoreCase))
+                    s.SetOption("language", language);
+                s.SetOption("task", translate ? "translate" : "transcribe");
                 s.SetOption("max_tokens_per_second", "20");   // the engine's own 6 cuts quick Norwegian short
                 s.AcceptWaveform(Microphone.Rate, sound.AsSpan(from, length).ToArray());
                 model.Decode(s);
