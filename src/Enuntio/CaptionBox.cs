@@ -49,8 +49,10 @@ internal sealed class CaptionBox : OnTop
         _cross = new Button
         {
             Width = 26, Height = 26, Margin = new Thickness(0, 4, 5, 0), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top,
-            Focusable = false, Cursor = Cursors.Hand, Template = CrossTemplate(),
+            Focusable = false, Cursor = Cursors.Hand, Tag = Geometry.Parse("M0 0L9 9M9 0L0 9"),
+            Resources = { MergedDictionaries = { RodaSettings.Colours(dark: true), new ResourceDictionary { Source = new Uri("/enuntio;component/Roda-Look/Buttons.xaml", UriKind.Relative) } } },
         };
+        _cross.SetResourceReference(StyleProperty, "RodaWindowButton");
         _cross.Click += (_, _) => TurnedOff?.Invoke();
         Content = new DecoBorder
         {
@@ -128,21 +130,4 @@ internal sealed class CaptionBox : OnTop
     }
 
     private void ShowTime() => _time.Text = _since.Elapsed.ToString("m':'ss");
-
-    private static ControlTemplate CrossTemplate()
-    {
-        var lines = new FrameworkElementFactory(typeof(Path));
-        lines.SetValue(Path.DataProperty, Geometry.Parse("M8 8L18 18M18 8L8 18"));
-        lines.SetValue(Shape.StrokeProperty, new SolidColorBrush(Color.FromRgb(0xB8, 0xB8, 0xB8)));
-        lines.SetValue(Shape.StrokeThicknessProperty, 1.6);
-        var back = new FrameworkElementFactory(typeof(DecoBorder), "back");
-        back.SetValue(Border.BackgroundProperty, Brushes.Transparent);
-        back.SetValue(Border.CornerRadiusProperty, new CornerRadius(4));
-        back.AppendChild(lines);
-        var template = new ControlTemplate(typeof(Button)) { VisualTree = back };
-        var over = new Trigger { Property = IsMouseOverProperty, Value = true };
-        over.Setters.Add(new Setter(Border.BackgroundProperty, Edge, "back"));
-        template.Triggers.Add(over);
-        return template;
-    }
 }
