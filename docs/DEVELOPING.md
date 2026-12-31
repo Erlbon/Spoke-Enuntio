@@ -37,14 +37,18 @@ With `--keys`, a low-level keyboard hook takes Win+H, Win+Shift+H and Win+Ctrl+L
 | `write` | | It stops listening and writes the words, as when the key comes up |
 | `read` | | It reads the marked text of the window in front |
 | `quiet` | | It stops reading |
-| `captions` | `language`: `no` or `en`, or none | It writes what the PC plays on the screen, or stops |
+| `captions` | `language`: `no`, `en`, `auto`, or none; optional `pid` (capture only that process tree), `embed` (emit `caption` events instead of showing the floating box), `translate` (translate foreign speech to English) | It writes what the PC or target process plays, or stops |
+| `transcribe` | `audio`: path to a 16 kHz PCM WAV file (or none to cancel); `output`: target `.srt` path; `language`: `no`, `en`, or `auto`; `translate`: boolean | Turns the audio file into a timestamped `.srt` subtitle file |
 | `letGo` | | It stops the captions and closes the model and the voice, so that their files can be changed |
 | `texts` | `texts`: English to the user's language | The words Enuntio shows from now on |
 
 | Enuntio says (`event`) | Fields | When |
 |---|---|---|
-| `ready` | `keys` (the hook is in place), `canCaption`, `texts` (every text Enuntio has, in English) | Once, at the start |
+| `ready` | `keys` (the hook is in place), `canCaption`, `canTranscribe`, `texts` (every text Enuntio has, in English) | Once, at the start |
 | `state` | `speaking`, `writing`, `reading`, and `captions`: their language, or none | One of them changed |
+| `caption` | `text` | Live caption text when captions were started with `embed: true` |
+| `transcribeProgress` | `percent` (0–100), `output` | Progress while writing an `.srt` file |
+| `transcribeDone` | `output`, `cues`, `error` (or null) | An `.srt` file finished, failed, or was cancelled |
 | `place` | `place` | The captions were dragged. Send it back in `settings` |
 | `missing` | `part`: `speech`, or a voice's name | It was asked for something whose files are not there |
 

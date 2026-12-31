@@ -11,7 +11,9 @@ using Microsoft.Win32;
 namespace Enuntio;
 
 /// <summary>A message from Roda; which fields are there depends on <see cref="Op"/>.</summary>
-internal sealed record Request(string Op, string? Language, string? Voice, string? Speech, Dictionary<string, string>? Voices, Dictionary<string, string>? Texts, string? Captions, string? Place);
+internal sealed record Request(string Op, string? Language, string? Voice, string? Speech,
+    Dictionary<string, string>? Voices, Dictionary<string, string>? Texts, string? Captions, string? Place,
+    int? Pid = null, bool? Embed = null, bool? Translate = null, string? Audio = null, string? Output = null);
 
 internal sealed class Server
 {
@@ -43,9 +45,12 @@ internal sealed class Server
 
     private readonly CaptionBox _captionBox = new();
     private string? _captionLanguage;   // the one used last
+    private int? _captionPid;
+    private bool _captionEmbed;
     private Captions? _captions;
     private PlayedSound? _played;
     private long _playedSince;
+    private CancellationTokenSource? _transcribeCts;
 
     public Server()
     {
@@ -60,7 +65,7 @@ internal sealed class Server
     public void Start(bool keys)
     {
         if (keys) _keys = Keys.Start(Pressed, _ui, Log);
-        Tell(new { Event = "ready", Keys = _keys != null, CanCaption = true, Texts = Texts.All });
+        Tell(new { Event = "ready", Keys = _keys != null, CanCaption = true, CanTranscribe = true, Texts = Texts.All });
         Task.Run(Listen);
     }
 
@@ -104,9 +109,13 @@ internal sealed class Server
             case "write": StopSpeaking(); break;
             case "read": Read(); break;
             case "quiet": _reads?.Cancel(); break;
-            case "captions" when r.Language != null: StartCaptions(r.Language); break;
+            case "captions" when r.Language != null: StartCaptions(r.Language, r.Pid, r.Embed ?? false, r.Translate ?? false); break;
             case "captions": StopCaptions(); break;
-            case "letGo": StopCaptions(); LetGo(); break;
+            case "transcribe" when !string.IsNullOrWhiteSpace(r.Audio) && !string.IsNullOrWhiteSpace(r.Output):
+                StartTranscribe(r.Audio, r.Output, r.Language ?? "auto", r.Translate ?? false);
+                break;
+            case "transcribe": _transcribeCts?.Cancel(); break;
+            case "letGo": StopCaptions(); _transcribeCts?.Cancel(); LetGo(); break;
             case "texts": Texts.Shown = r.Texts ?? []; break;
             default: Log($"\"{r.Op}\" is not known to this Enuntio"); break;
         }
@@ -255,17 +264,24 @@ internal sealed class Server
 
     // Captions
 
-    private void StartCaptions(string language)
+    private void StartCaptions(string language, int? pid = null, bool embed = false, bool translate = false)
     {
         if (!Dictation.IsIn(_speechFolder)) { Tell(new { Event = "missing", Part = "speech" }); return; }
         StopCaptions();
         _letGo.Stop();
         Dictation dictation = _dictation ??= new Dictation(_speechFolder!);
+        _captionPid = pid;
+        _captionEmbed = embed;
         Captions? mine = null;
-        mine = _captions = new Captions(dictation, language, text => _ui.BeginInvoke(() => { if (_captions == mine) _captionBox.Say(text); }));
-        if (!OpenPlayed(Texts.CannotHear)) { StopCaptions(); return; }
+        mine = _captions = new Captions(dictation, language, text => _ui.BeginInvoke(() =>
+        {
+            if (_captions != mine) return;
+            if (_captionEmbed) Tell(new { Event = "caption", Text = text });
+            else _captionBox.Say(text);
+        }), translate);
+        if (!OpenPlayed(Texts.CannotHear, pid)) { StopCaptions(); return; }
         _captionLanguage = language;
-        _captionBox.Starting(Texts.Of(language == "no" ? Texts.CaptionsNorwegian : Texts.CaptionsEnglish));
+        if (!embed) _captionBox.Starting(Texts.Of(language == "no" ? Texts.CaptionsNorwegian : Texts.CaptionsEnglish));
         TellState();
         Follow(mine, dictation);
     }
@@ -275,44 +291,90 @@ internal sealed class Server
         try
         {
             await dictation.Loaded;
-            if (_captions == captions) _captionBox.Ready();
+            if (_captions == captions && !_captionEmbed) _captionBox.Ready();
             await captions.Work;
         }
         catch (Exception e)
         {
             Log($"captions: {e}");
             if (_captions != captions) return;
+            bool wasEmbed = _captionEmbed;
             StopCaptions();
-            if (_microphone == null && _writing == 0) DropDictation();   // the next try loads it anew
-            _box.Note(Texts.Of(Texts.CaptionsStopped), GetForegroundWindow());
+            if (_microphone == null && _writing == 0 && _transcribeCts == null) DropDictation();   // the next try loads it anew
+            if (!wasEmbed) _box.Note(Texts.Of(Texts.CaptionsStopped), GetForegroundWindow());
         }
     }
 
     private void StopCaptions()
     {
         if (_captions == null) return;
+        bool wasEmbed = _captionEmbed;
         _played?.Dispose();
         _played = null;
         _captions.Dispose();
         _captions = null;
+        _captionPid = null;
+        _captionEmbed = false;
         _captionBox.Away();
+        if (wasEmbed) Tell(new { Event = "caption", Text = "" });
         Settle(keepBox: true);
     }
 
-    /// <summary>Opens what the PC plays, or says why not.</summary>
-    private bool OpenPlayed(string otherwise)
+    // Offline SRT file transcription
+
+    private async void StartTranscribe(string wavPath, string srtPath, string language, bool translate)
+    {
+        if (!Dictation.IsIn(_speechFolder))
+        {
+            Tell(new { Event = "missing", Part = "speech" });
+            Tell(new { Event = "transcribeDone", Output = srtPath, Cues = 0, Error = "Speech model is not installed." });
+            return;
+        }
+        _transcribeCts?.Cancel();
+        using var cts = _transcribeCts = new CancellationTokenSource();
+        _letGo.Stop();
+        Dictation dictation = _dictation ??= new Dictation(_speechFolder!);
+        int lastPct = -1;
+        try
+        {
+            int cues = await SrtTranscriber.TranscribeWavToSrtAsync(dictation, wavPath, srtPath, language, translate, pct =>
+            {
+                if (pct == lastPct) return;
+                lastPct = pct;
+                Tell(new { Event = "transcribeProgress", Percent = pct, Output = srtPath });
+            }, cts.Token);
+            Tell(new { Event = "transcribeDone", Output = srtPath, Cues = cues, Error = (string?)null });
+        }
+        catch (OperationCanceledException)
+        {
+            Tell(new { Event = "transcribeDone", Output = srtPath, Cues = 0, Error = "Cancelled." });
+        }
+        catch (Exception e)
+        {
+            Log($"transcribe: {e}");
+            Tell(new { Event = "transcribeDone", Output = srtPath, Cues = 0, Error = e.Message });
+        }
+        finally
+        {
+            if (_transcribeCts == cts) _transcribeCts = null;
+            Settle(keepBox: true);
+        }
+    }
+
+    /// <summary>Opens what the PC plays (or a single target process tree), or says why not.</summary>
+    private bool OpenPlayed(string otherwise, int? pid)
     {
         try
         {
             PlayedSound? mine = null;
-            mine = _played = new PlayedSound(sound => _captions?.Hear(sound), e => _ui.BeginInvoke(() => { if (_played == mine) Reopen(e); }));
+            mine = _played = new PlayedSound(sound => _captions?.Hear(sound), e => _ui.BeginInvoke(() => { if (_played == mine) Reopen(e); }), pid);
             _playedSince = Environment.TickCount64;
             return true;
         }
         catch (Exception e)
         {
             Log($"what the PC plays: {e.Message}");
-            _box.Note(Texts.Of(otherwise), GetForegroundWindow());
+            if (!_captionEmbed) _box.Note(Texts.Of(otherwise), GetForegroundWindow());
             return false;
         }
     }
@@ -322,10 +384,11 @@ internal sealed class Server
     {
         Log($"what the PC plays: {why.Message}");
         bool atOnce = Environment.TickCount64 - _playedSince < 2000;
+        int? pid = _captionPid;
         _played?.Dispose();
         _played = null;
-        if (atOnce) _box.Note(Texts.Of(Texts.CaptionsStopped), GetForegroundWindow());
-        if (atOnce || !OpenPlayed(Texts.CaptionsStopped)) StopCaptions();
+        if (atOnce && !_captionEmbed) _box.Note(Texts.Of(Texts.CaptionsStopped), GetForegroundWindow());
+        if (atOnce || !OpenPlayed(Texts.CaptionsStopped, pid)) StopCaptions();
     }
 
     // All of them
@@ -333,7 +396,7 @@ internal sealed class Server
     /// <summary>After something ended: the box goes unless it says something, and the models go when nobody has used them for a while.</summary>
     private void Settle(bool keepBox)
     {
-        bool busy = _microphone != null || _writing > 0 || _reads != null;
+        bool busy = _microphone != null || _writing > 0 || _reads != null || _transcribeCts != null;
         if (!busy && !keepBox) _box.Away();
         _letGo.Stop();
         if (!busy && _captions == null) _letGo.Start();
@@ -342,7 +405,7 @@ internal sealed class Server
 
     private void LetGo()
     {
-        if (_microphone != null || _writing > 0 || _reads != null || _captions != null) return;
+        if (_microphone != null || _writing > 0 || _reads != null || _captions != null || _transcribeCts != null) return;
         _letGo.Stop();
         DropDictation();
         _reading?.Dispose();

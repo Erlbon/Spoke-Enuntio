@@ -17,16 +17,18 @@ internal sealed class PlayedSound : IDisposable
     private readonly AutoResetEvent _filled = new(false);
     private readonly Action<float[]> _heard;
     private readonly Action<Exception> _broke;
+    private readonly int? _targetPid;
     private readonly Thread _listener;
     private volatile bool _stopping;
 
-    /// <summary>Opens it and listens from then on, or fails.</summary>
+    /// <summary>Opens it and listens from then on, or fails. When <paramref name="targetPid"/> is set, captures only that process tree.</summary>
     /// <param name="heard">Called on a thread of its own, about ten times a second, also while nothing plays.</param>
     /// <param name="broke">Called once, on that thread, when Windows takes the sound away.</param>
-    public PlayedSound(Action<float[]> heard, Action<Exception> broke)
+    public PlayedSound(Action<float[]> heard, Action<Exception> broke, int? targetPid = null)
     {
         _heard = heard;
         _broke = broke;
+        _targetPid = targetPid;
         var opened = new TaskCompletionSource();
         // all of it on this one thread: Windows' objects for sound work only where they were made
         _listener = new Thread(() => Listen(opened)) { IsBackground = true, Name = "What the PC plays" };
@@ -40,7 +42,7 @@ internal sealed class PlayedSound : IDisposable
         IAudioCaptureClient? capture = null;
         try
         {
-            client = Activate();
+            client = Activate(_targetPid);
             var format = Wave.Format.Mono16(Rate);
             Check(client.Initialize(Shared, Loopback | ByEvent | Convert, 2_000_000, 0, ref format, 0));
             Check(client.SetEventHandle(_filled.SafeWaitHandle.DangerousGetHandle()));
@@ -100,14 +102,14 @@ internal sealed class PlayedSound : IDisposable
         if (result < 0) throw new SoundException("what the PC plays", result);
     }
 
-    private static IAudioClient Activate()
+    private static IAudioClient Activate(int? targetPid)
     {
         IntPtr parameters = Marshal.AllocHGlobal(12), variant = Marshal.AllocHGlobal(24);
         try
         {
             Marshal.WriteInt32(parameters, 0, 1);                       // process loopback
-            Marshal.WriteInt32(parameters, 4, Environment.ProcessId);
-            Marshal.WriteInt32(parameters, 8, 1);                       // everything but this process and those it started
+            Marshal.WriteInt32(parameters, 4, targetPid ?? Environment.ProcessId);
+            Marshal.WriteInt32(parameters, 8, targetPid.HasValue ? 0 : 1); // 0: only that process tree; 1: everything except Enuntio
             Marshal.WriteInt64(variant, 0, 65);                         // VT_BLOB
             Marshal.WriteInt64(variant, 8, 12);
             Marshal.WriteIntPtr(variant, 16, parameters);

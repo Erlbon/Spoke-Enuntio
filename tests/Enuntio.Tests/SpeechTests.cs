@@ -90,6 +90,67 @@ public class SpeechTests
     [InlineData("Hun jobber med teksting av filmer.", "Hun jobber med teksting av filmer.")]
     public void Captions_leave_out_what_the_model_makes_up(string written, string shown) => Assert.Equal(shown, Captions.WithoutMadeUp(written));
 
+    [Theory]
+    [InlineData(0.0, "00:00:00,000")]
+    [InlineData(65.432, "00:01:05,432")]
+    [InlineData(3661.5, "01:01:01,500")]
+    public void Srt_timestamps_use_comma_milliseconds(double sec, string expected) => Assert.Equal(expected, SrtTranscriber.FormatSrtTime(sec));
+
+    [Fact]
+    public void Srt_wrapping_balances_two_lines_and_keeps_short_lines_single()
+    {
+        Assert.Equal("Short line.", SrtTranscriber.WrapSubtitle("Short line.", 44));
+        string wrapped = SrtTranscriber.WrapSubtitle("This is a longer subtitle line that should split neatly across two balanced lines.", 44);
+        string[] lines = wrapped.Split(Environment.NewLine);
+        Assert.Equal(2, lines.Length);
+        Assert.InRange(Math.Abs(lines[0].Length - lines[1].Length), 0, 12);
+    }
+
+    [Fact]
+    public void Srt_segmenter_tracks_start_and_end_timestamps()
+    {
+        const float loud = 0.12f;
+        float[] audio = [.. new float[2 * Second], .. Tone(2 * Second, loud), .. new float[2 * Second], .. Tone(3 * Second, loud), .. new float[Second]];
+        var cues = SrtTranscriber.SegmentSpeech(audio, IsLoud);
+        Assert.Equal(2, cues.Count);
+        Assert.InRange(cues[0].StartSeconds, 1.7, 2.1);
+        Assert.InRange(cues[0].EndSeconds, 3.9, 4.3);
+        Assert.InRange(cues[1].StartSeconds, 5.7, 6.1);
+        Assert.InRange(cues[1].EndSeconds, 8.9, 9.3);
+    }
+
+    [Fact]
+    public void Wav_reader_parses_16bit_pcm_wav()
+    {
+        string path = Path.Combine(Path.GetTempPath(), $"enuntio-test-{Guid.NewGuid():N}.wav");
+        try
+        {
+            short[] pcm = [0, 16384, -16384, 32767];
+            using (var bw = new BinaryWriter(File.Create(path)))
+            {
+                bw.Write("RIFF"u8);
+                bw.Write(36 + pcm.Length * 2);
+                bw.Write("WAVE"u8);
+                bw.Write("fmt "u8);
+                bw.Write(16);
+                bw.Write((short)1); // PCM
+                bw.Write((short)1); // mono
+                bw.Write(16000);
+                bw.Write(32000);
+                bw.Write((short)2);
+                bw.Write((short)16);
+                bw.Write("data"u8);
+                bw.Write(pcm.Length * 2);
+                foreach (short s in pcm) bw.Write(s);
+            }
+            float[] samples = SrtTranscriber.ReadWav16Mono(path);
+            Assert.Equal(4, samples.Length);
+            Assert.InRange(samples[1], 0.49f, 0.51f);
+            Assert.InRange(samples[2], -0.51f, -0.49f);
+        }
+        finally { if (File.Exists(path)) File.Delete(path); }
+    }
+
     private static bool IsLoud(float[] sound) => sound.Max() > 0.05f;
 
     private static float[] Tone(int length, float loud) => [.. Enumerable.Range(0, length).Select(i => i % 2 == 0 ? loud : -loud)];

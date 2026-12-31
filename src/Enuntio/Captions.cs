@@ -21,16 +21,18 @@ internal sealed partial class Captions : IDisposable
     private string _said = "";
 
     /// <param name="show">Called with all the text there is room for, on any thread; with none when nobody has spoken for a while.</param>
-    public Captions(Dictation dictation, string language, Action<string> show)
+    public Captions(Dictation dictation, string language, Action<string> show, bool translate = false)
     {
         _dictation = dictation;
         Language = language;
+        Translate = translate;
         _show = show;
         _phrases = new Phrases(_detector.IsSpeech);
         Work = Task.Run(Follow);
     }
 
     public string Language { get; }
+    public bool Translate { get; }
 
     /// <summary>Ends when the captions are stopped, or fails when the speech model does.</summary>
     public Task Work { get; }
@@ -85,7 +87,7 @@ internal sealed partial class Captions : IDisposable
         }
     }
 
-    private async Task<string> Write(float[] phrase) => WithoutMadeUp(await _dictation.Write(Louder(phrase), Language, _stop.Token));
+    private async Task<string> Write(float[] phrase) => WithoutMadeUp(await _dictation.Write(Louder(phrase), Language, _stop.Token, Translate));
 
     /// <summary>The model learned from subtitles, and writes their credits and signs (*music*) for a sound that is no speech.</summary>
     internal static string WithoutMadeUp(string text) => MadeUp().Replace(text, "").Trim();
