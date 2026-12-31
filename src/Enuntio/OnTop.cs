@@ -2,8 +2,10 @@
 
 using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Documents;
 using System.Windows.Interop;
 using System.Windows.Media;
+using Roda.Common;
 
 namespace Enuntio;
 
@@ -16,6 +18,8 @@ internal abstract class OnTop : Window
         WindowStyle = WindowStyle.None;
         AllowsTransparency = true;
         Background = Brushes.Transparent;
+        FontFamily = RodaFonts.Text;
+        Typography.SetNumeralAlignment(this, FontNumeralAlignment.Tabular);   // a running clock keeps its width
         ResizeMode = ResizeMode.NoResize;
         ShowInTaskbar = false;
         ShowActivated = false;
